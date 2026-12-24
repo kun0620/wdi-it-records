@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { isISODate } from "@/lib/dates";
+import { closeError } from "./shared";
 
 export type SaveState = { error?: string };
 
@@ -27,10 +28,10 @@ export async function saveService(_prev: SaveState, formData: FormData): Promise
   row.asset_id = Number(formData.get("asset_id")) || null;
 
   const closeDate = formData.get("close_date");
-  row.close_date = isISODate(closeDate) ? closeDate : null;
-  row.close_time = time(formData.get("close_time"));
-  if (row.status === "Closed" && !row.close_date) return { error: "ปิดงานต้องมีวันที่ปิดงาน" };
-  if (row.close_date && row.close_date < reqDate) return { error: "วันที่ปิดงานต้องไม่ก่อนวันที่แจ้ง" };
+  const close = { close_date: isISODate(closeDate) ? closeDate : null, close_time: time(formData.get("close_time")) };
+  const closeErr = closeError({ status: String(row.status), req_date: reqDate, req_time: time(formData.get("req_time")), ...close });
+  if (closeErr) return { error: closeErr };
+  Object.assign(row, close);
 
   const supabase = await createClient();
   let savedId = id;

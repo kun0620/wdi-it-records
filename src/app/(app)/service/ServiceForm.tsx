@@ -1,10 +1,10 @@
 "use client";
 
-import { useActionState, useRef } from "react";
+import { useActionState, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import type { AssetOption, Lists } from "@/lib/lists";
 import { saveService, type SaveState } from "./actions";
-import type { ServiceRow } from "./shared";
+import { closeError, type ServiceRow } from "./shared";
 
 type Props = {
   rec: Partial<ServiceRow>;
@@ -29,6 +29,7 @@ function Field({ label, req, full, children }: { label: string; req?: boolean; f
 export default function ServiceForm({ rec, lists, assets, canEdit, today, now }: Props) {
   const [state, action, pending] = useActionState<SaveState, FormData>(saveService, {});
   const form = useRef<HTMLFormElement>(null);
+  const [closeErr, setCloseErr] = useState<string | null>(null);
   const isNew = !rec.id;
   const ro = !canEdit;
 
@@ -53,8 +54,17 @@ export default function ServiceForm({ rec, lists, assets, canEdit, today, now }:
     (el("action") as HTMLInputElement).focus();
   };
 
+  // Checked here too (not only in the action), so a mistake is caught before the form is sent.
+  const checkClose = (e: FormEvent<HTMLFormElement>) => {
+    const fd = new FormData(e.currentTarget);
+    const v = (n: string) => String(fd.get(n) ?? "") || null;
+    const err = closeError({ status: v("status"), req_date: v("req_date") ?? "", req_time: v("req_time"), close_date: v("close_date"), close_time: v("close_time") });
+    setCloseErr(err);
+    if (err) e.preventDefault();
+  };
+
   return (
-    <form ref={form} action={action} className="card flex flex-col gap-4 !p-4 sm:!p-5">
+    <form ref={form} action={action} onSubmit={checkClose} className="card flex flex-col gap-4 !p-4 sm:!p-5">
       <input type="hidden" name="id" value={rec.id ?? ""} />
       <input type="hidden" name="updated_at" value={rec.updated_at ?? ""} />
 
@@ -111,7 +121,7 @@ export default function ServiceForm({ rec, lists, assets, canEdit, today, now }:
         )}
       </div>
 
-      {state.error && <p className="ierr">{state.error}</p>}
+      {(closeErr ?? state.error) && <p className="ierr" role="alert">{closeErr ?? state.error}</p>}
 
       <div className="flex flex-wrap gap-3">
         {canEdit && (

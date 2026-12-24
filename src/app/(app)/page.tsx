@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { getSession } from "@/lib/supabase/server";
 import { daysBetween, longThaiDate, shortThaiDate, thaiMonth, thDate, todayISO } from "@/lib/dates";
-import { assetHealth, WARRANTY_DAYS } from "@/lib/asset-health";
+import { assetHealth, WARRANTY_DAYS, type AssetHealth } from "@/lib/asset-health";
 import { ASSET_STATUSES } from "./assets/shared";
 import { CHECKS, type CheckKey, type CheckResult } from "./daily/checks";
 
@@ -147,12 +147,63 @@ function Heat({ heat, weekStart, today, since }: { heat: Dash["heat"]; weekStart
   );
 }
 
+function AssetCard({ ah }: { ah: AssetHealth }) {
+  return (
+    <section className="card">
+      <div className="card-h">
+        <h2 className="h2">ทรัพย์สิน IT <span className="muted small font-normal">รวม {ah.total}</span></h2>
+        <Link className="link" href="/assets">ดูทั้งหมด<ChevronRight className="size-4" /></Link>
+      </div>
+      <div className="stack-bar mb-3" role="img" aria-label="สัดส่วนสถานะทรัพย์สิน">
+        {ASSET_STATUSES.filter((x) => ah.byStatus[x.v]).map((x) => (
+          <i key={x.v} style={{ flex: ah.byStatus[x.v], background: `var(--${STATUS_TONE[x.v].slice(2)}-fg)` }} title={`${x.th} ${ah.byStatus[x.v]}`} />
+        ))}
+      </div>
+      <div className="mb-5 flex flex-wrap gap-2">
+        {ASSET_STATUSES.filter((x) => ah.byStatus[x.v]).map((x) => (
+          <Link key={x.v} href={`/assets?status=${encodeURIComponent(x.v)}`} className={`pill lg ${STATUS_TONE[x.v]}`}>{x.th} <b>{ah.byStatus[x.v]}</b></Link>
+        ))}
+      </div>
+      <div className="grid gap-4 md:grid-cols-3">
+        <div className="st">
+          <span className="small font-semibold ink2">ประกันหมด / ใกล้หมด (≤ {WARRANTY_DAYS} วัน)</span>
+          <b>{ah.warranty.length}</b>
+          {ah.warranty.length === 0
+            ? <span className="small muted">กรอกวันหมดประกันในหน้าทรัพย์สินเพื่อให้ระบบเตือน</span>
+            : ah.warranty.slice(0, 4).map((w) => (
+              <Link key={w.id} href={`/assets/${w.id}`} className="small flex gap-2 hover:underline">
+                <span className="mono font-semibold">{w.asset_tag}</span>
+                <span className={w.days < 0 ? "font-semibold text-[var(--bad-fg)]" : "text-[var(--warn-fg)]"}>{w.days < 0 ? `หมดแล้ว ${-w.days} วัน` : `อีก ${w.days} วัน`}</span>
+              </Link>
+            ))}
+        </div>
+        <Link href="/assets?missing=serial" className="st hover:border-[var(--fieldLine)]">
+          <span className="small font-semibold ink2">ยังไม่มี Serial No.</span>
+          <b>{ah.missingSerial.length}</b>
+          <span className="small muted">จากเครื่องที่ใช้งาน/สต็อก/ซ่อม · แตะเพื่อเติม</span>
+        </Link>
+        <div className="st">
+          <span className="small font-semibold ink2">แจ้งปัญหาบ่อย (12 เดือน)</span>
+          {ah.topRepairs.length === 0 ? <span className="small muted">ยังไม่มีคำขอที่ผูกกับเครื่อง</span> : ah.topRepairs.map((r) => (
+            <Link key={r.id} href={`/assets/${r.id}`} className="small flex gap-2 hover:underline">
+              <span className="mono font-semibold">{r.asset_tag}</span><span className="min-w-0 flex-1 truncate muted">{r.user_name ?? r.label}</span><b className="text-sm">{r.count}</b>
+            </Link>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 export default async function Dashboard() {
   const { supabase } = await getSession();
   const today = todayISO();
   const [{ data, error }, ah, { data: dc }, { data: first }] = await Promise.all([
     supabase.rpc("dashboard", { report_date: today }),
-    assetHealth(supabase, today),
+    assetHealth(supabase, today).catch((e: unknown) => {
+      console.error("dashboard assets", e);
+      return null;                       // the rest of the dashboard still works; the asset card says it failed
+    }),
     supabase.from("daily_check").select(CHECKS.map((c) => c.k).join(",")).eq("check_date", today).maybeSingle(),
     supabase.from("daily_check").select("check_date").order("check_date").limit(1).maybeSingle(),
   ]);
@@ -200,7 +251,8 @@ export default async function Dashboard() {
   }
   const rest = d.open.filter((r) => r.priority !== "P1" && r.priority !== "P2").length;
   if (rest) todo.push({ key: "rest", tone: "info", icon: Inbox, href: "/service", title: `งานค้าง P3–P4 อีก ${rest} รายการ`, meta: "เก่าสุดก่อนในหน้าคำขอ/ปัญหา" });
-  if (ah.warranty.length) todo.push({ key: "wty", tone: ah.warranty[0].days < 0 ? "bad" : "warn", icon: ShieldAlert,
+  if (!ah) todo.push({ key: "ah", tone: "warn", icon: TriangleAlert, href: "/assets", title: "โหลดข้อมูลทรัพย์สินไม่ได้", meta: "ยังไม่ได้ตรวจประกันหมด/ใกล้หมด · ลองโหลดหน้านี้ใหม่" });
+  else if (ah.warranty.length) todo.push({ key: "wty", tone: ah.warranty[0].days < 0 ? "bad" : "warn", icon: ShieldAlert,
     href: ah.warranty.length === 1 ? `/assets/${ah.warranty[0].id}` : "/assets",
     title: `ประกันหมด/ใกล้หมด ${ah.warranty.length} เครื่อง`, meta: ah.warranty.slice(0, 3).map((w) => w.asset_tag).join(", ") });
   if (!ck.weekly_done && dow >= 4) todo.push({ key: "wk", tone: "info", icon: CalendarRange, href: "/weekly", title: "Weekly check สัปดาห์นี้ยังไม่ทำ", meta: "ก่อนส่งรายงานวันศุกร์" });
@@ -339,49 +391,16 @@ export default async function Dashboard() {
         </section>
       </div>
 
-      <section className="card">
-        <div className="card-h">
-          <h2 className="h2">ทรัพย์สิน IT <span className="muted small font-normal">รวม {ah.total}</span></h2>
-          <Link className="link" href="/assets">ดูทั้งหมด<ChevronRight className="size-4" /></Link>
-        </div>
-        <div className="stack-bar mb-3" role="img" aria-label="สัดส่วนสถานะทรัพย์สิน">
-          {ASSET_STATUSES.filter((x) => ah.byStatus[x.v]).map((x) => (
-            <i key={x.v} style={{ flex: ah.byStatus[x.v], background: `var(--${STATUS_TONE[x.v].slice(2)}-fg)` }} title={`${x.th} ${ah.byStatus[x.v]}`} />
-          ))}
-        </div>
-        <div className="mb-5 flex flex-wrap gap-2">
-          {ASSET_STATUSES.filter((x) => ah.byStatus[x.v]).map((x) => (
-            <Link key={x.v} href={`/assets?status=${encodeURIComponent(x.v)}`} className={`pill lg ${STATUS_TONE[x.v]}`}>{x.th} <b>{ah.byStatus[x.v]}</b></Link>
-          ))}
-        </div>
-        <div className="grid gap-4 md:grid-cols-3">
-          <div className="st">
-            <span className="small font-semibold ink2">ประกันหมด / ใกล้หมด (≤ {WARRANTY_DAYS} วัน)</span>
-            <b>{ah.warranty.length}</b>
-            {ah.warranty.length === 0
-              ? <span className="small muted">กรอกวันหมดประกันในหน้าทรัพย์สินเพื่อให้ระบบเตือน</span>
-              : ah.warranty.slice(0, 4).map((w) => (
-                <Link key={w.id} href={`/assets/${w.id}`} className="small flex gap-2 hover:underline">
-                  <span className="mono font-semibold">{w.asset_tag}</span>
-                  <span className={w.days < 0 ? "font-semibold text-[var(--bad-fg)]" : "text-[var(--warn-fg)]"}>{w.days < 0 ? `หมดแล้ว ${-w.days} วัน` : `อีก ${w.days} วัน`}</span>
-                </Link>
-              ))}
+      {ah ? <AssetCard ah={ah} /> : (
+        <section className="card flex flex-wrap items-center gap-3">
+          <TriangleAlert className="size-5 text-[var(--bad-fg)]" />
+          <div className="min-w-0 flex-1">
+            <h2 className="h2">ทรัพย์สิน IT</h2>
+            <div className="small muted">โหลดข้อมูลทรัพย์สินไม่ได้ ลองโหลดหน้านี้ใหม่</div>
           </div>
-          <Link href="/assets?missing=serial" className="st hover:border-[var(--fieldLine)]">
-            <span className="small font-semibold ink2">ยังไม่มี Serial No.</span>
-            <b>{ah.missingSerial.length}</b>
-            <span className="small muted">จากเครื่องที่ใช้งาน/สต็อก/ซ่อม · แตะเพื่อเติม</span>
-          </Link>
-          <div className="st">
-            <span className="small font-semibold ink2">แจ้งปัญหาบ่อย (12 เดือน)</span>
-            {ah.topRepairs.length === 0 ? <span className="small muted">ยังไม่มีคำขอที่ผูกกับเครื่อง</span> : ah.topRepairs.map((r) => (
-              <Link key={r.id} href={`/assets/${r.id}`} className="small flex gap-2 hover:underline">
-                <span className="mono font-semibold">{r.asset_tag}</span><span className="min-w-0 flex-1 truncate muted">{r.user_name ?? r.label}</span><b className="text-sm">{r.count}</b>
-              </Link>
-            ))}
-          </div>
-        </div>
-      </section>
+          <Link className="btn btn-secondary" href="/">ลองใหม่</Link>
+        </section>
+      )}
     </main>
   );
 }

@@ -21,6 +21,21 @@ export type ServiceRow = {
   asset_tag?: string | null;      // from it.service_log_v
 };
 
+type CloseFields = { status: string | null; req_date: string; req_time: string | null; close_date: string | null; close_time: string | null };
+
+// Why the close date/time can't be saved, or null when fine. The DB computes hours from these
+// and reads a blank close time as 00:00, which would make a same-day job negative.
+export function closeError(r: CloseFields): string | null {
+  if (r.status === "Closed" && !r.close_date) return "ปิดงานต้องมีวันที่ปิดงาน";
+  if (!r.close_date) return null;
+  if (r.close_date < r.req_date) return "วันที่ปิดงานต้องไม่ก่อนวันที่แจ้ง";
+  if (!r.close_time) return "กรุณากรอกเวลาปิด (ใช้คำนวณชั่วโมงที่ใช้)";
+  if (r.close_date === r.req_date && r.req_time && r.close_time.slice(0, 5) < r.req_time.slice(0, 5)) {
+    return "เวลาปิดต้องไม่ก่อนเวลาที่แจ้ง";
+  }
+  return null;
+}
+
 export const SERVICE_LISTS = ["status", "priority", "type", "system", "dept", "user", "escalation"];
 export const OPEN_STATUSES = ["Open", "In Progress", "Waiting HQ/Vendor"];
 

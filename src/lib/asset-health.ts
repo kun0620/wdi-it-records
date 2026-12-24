@@ -20,12 +20,15 @@ const label = (a: { manufacturer: string | null; model: string | null; name: str
   [a.manufacturer, a.model].filter(Boolean).join(" ") || a.name || a.category || "";
 
 // Asset section of the dashboard and the export summary, computed from the register.
+// Throws when a query fails: zeros would look like real figures.
 export async function assetHealth(supabase: Supabase, today: string): Promise<AssetHealth> {
   const yearAgo = new Date(Date.parse(today) - 365 * 864e5).toISOString().slice(0, 10);
-  const [{ data: assets }, { data: services }] = await Promise.all([
+  const [{ data: assets, error: assetsErr }, { data: services, error: servicesErr }] = await Promise.all([
     supabase.from("assets").select("id, asset_tag, status, manufacturer, model, name, category, serial, user_name, warranty_end"),
     supabase.from("service_log").select("asset_id").not("asset_id", "is", null).gte("req_date", yearAgo),
   ]);
+  const err = assetsErr ?? servicesErr;
+  if (err) throw new Error(`assets: ${err.message}`);
   const rows = assets ?? [];
   const item = (a: (typeof rows)[number]): Item => ({ id: a.id, asset_tag: a.asset_tag, label: label(a), user_name: a.user_name });
   const active = rows.filter((a) => ACTIVE.includes(a.status));
