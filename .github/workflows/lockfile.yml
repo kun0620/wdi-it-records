@@ -1,0 +1,43 @@
+# Regenerates package-lock.json when package.json changes on a branch.
+# Needed because files npm writes on the office PC are encrypted on disk, so git cannot commit them.
+# Usage: edit package.json, push a branch, wait for this run, then `git pull`.
+name: Update package-lock.json
+
+on:
+  push:
+    branches-ignore: [main]
+    paths: [package.json, .github/workflows/lockfile.yml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lockfile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Regenerate the lockfile
+        run: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - name: Check that it installs cleanly
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Lint
+        run: npm run lint
+      - name: Commit if changed
+        run: |
+          if git diff --quiet -- package-lock.json; then
+            echo "package-lock.json is already up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          git commit -m "Update package-lock.json"
+          git push
